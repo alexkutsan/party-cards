@@ -21,6 +21,7 @@ LV = "🟢🟡🔴🔥💞"
 FILES = [
     ("1_uznat_glubzhe.md", "deep", "Узнать глубже", "💬"),
     ("2_posmeyatsya.md", "fun", "Посмеяться", "😂"),
+    ("6_vecher_v_gorah.md", "cabin", "Вечер в горах", "🌌"),
     ("3_final_18.md", "x18", "Финал 18+", "🔥"),
     ("5_extreme.md", "xx", "Extreme", "⛓️"),
 ]
@@ -41,6 +42,33 @@ def level_of(text: str, deck_name: str) -> str:
 def strip_trailing_rule(text: str) -> str:
     text = text.strip()
     return re.sub(r"(?:\n|\A)---\s*\Z", "", text).strip()
+
+
+META_TIMER = re.compile(r"^@timer\s+(\d+)\s*$")
+META_MODE = re.compile(r"^@mode\s+([a-z]+)\s*$")
+HAT_TIMERS = {45, 60, 90}
+
+
+def peel_meta(rules: str) -> tuple[str, dict]:
+    """Pull @mode / @timer lines out of the rules shown to players."""
+    meta: dict = {}
+    kept: list[str] = []
+    for line in rules.splitlines():
+        stripped = line.strip()
+        tm = META_TIMER.match(stripped)
+        mm = META_MODE.match(stripped)
+        if tm:
+            if "timer" in meta:
+                meta["timer_dup"] = True
+            meta["timer"] = int(tm.group(1))
+            continue
+        if mm:
+            if "mode" in meta:
+                meta["mode_dup"] = True
+            meta["mode"] = mm.group(1)
+            continue
+        kept.append(line)
+    return strip_trailing_rule("\n".join(kept)), meta
 
 
 def opaque_id(*parts: str) -> str:
@@ -77,7 +105,7 @@ def parse_file(fn: str, sid: str, stitle: str, icon: str) -> tuple[dict, list[st
         if h.startswith("Игра"):
             gi += 1
             chunks = re.split(r"(?m)^### Колода:\s*", body)
-            rules = strip_trailing_rule(chunks[0])
+            rules, meta = peel_meta(chunks[0])
             decks = []
             mt = re.match(r"Игра \d+\.\s*(.*)", h)
             if not mt:
@@ -120,7 +148,25 @@ def parse_file(fn: str, sid: str, stitle: str, icon: str) -> tuple[dict, list[st
                 "rules": rules,
                 "decks": decks,
             }
+            if meta.get("timer_dup") or meta.get("mode_dup"):
+                errors.append(f"{fn}: duplicate @timer or @mode in {title}")
+            mode = meta.get("mode")
+            if mode == "hat":
+                seconds = meta.get("timer")
+                if seconds not in HAT_TIMERS:
+                    errors.append(f"{fn}: hat game {title} needs @timer 45, 60 or 90")
+                else:
+                    game["mode"] = "hat"
+                    game["timer"] = seconds
+                if not any(d["cards"] for d in decks):
+                    errors.append(f"{fn}: hat game {title} has no cards")
+            elif mode:
+                errors.append(f"{fn}: unknown @mode {mode} in {title}")
+            elif meta.get("timer"):
+                errors.append(f"{fn}: @timer without @mode hat in {title}")
             if sid in ("x18", "xx") and any(d["name"].startswith("Бандит") for d in decks):
+                if game.get("mode"):
+                    errors.append(f"{fn}: {title} cannot be both {game['mode']} and bandit")
                 game["mode"] = "bandit"
                 names = [d["name"] for d in decks]
                 for prefix in ("Бандит — Что", "Бандит — Где", "Бандит — Как", "Колесо"):

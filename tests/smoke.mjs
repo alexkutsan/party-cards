@@ -209,6 +209,13 @@ async function playGame(game) {
   }, cardUrl);
   if (leaked) fail(game.id + ' host screen shows card text');
   if (game.mode === 'bandit' && !cardUrl.includes('/m/')) fail(game.id + ' bandit QR is not a combination link');
+  const timerOn = await page.locator('#timerBox').isVisible();
+  if ((game.mode === 'hat') !== timerOn) fail(game.id + ' timer visibility ' + timerOn);
+  if (game.mode === 'hat') {
+    const clock = (await page.locator('#timerClock').innerText()).trim();
+    if (clock !== '1:00') fail(game.id + ' hat clock ' + clock);
+    if (!cardUrl.includes('?r=1')) fail(game.id + ' hat url missing round ' + cardUrl);
+  }
   const openTab = page.locator('#openTab');
   const openHref = await openTab.getAttribute('href');
   if (openHref !== cardUrl) fail(game.id + ' open-tab href ' + openHref + ' != ' + cardUrl);
@@ -252,6 +259,78 @@ async function playGame(game) {
   }
   if (game.id === 'x182') await assertBottleFinale();
   console.log('OK', game.sec, game.id, game.short);
+}
+
+async function assertHat(game) {
+  if (!game) fail('hat game missing');
+  const meta = await page.evaluate((id) => {
+    const g = PARTY.sections.flatMap((s) => s.games).find((x) => x.id === id);
+    if (!g || g.timer !== 60) return 'timer ' + (g && g.timer);
+    if (g.rules.includes('@mode') || g.rules.includes('@timer')) return 'meta leaked';
+    const ids = g.decks.flatMap((d) => d.cards).slice(0, 3);
+    localStorage.setItem('pc1_' + id, JSON.stringify({
+      drawn: ids,
+      decks: [0],
+      levels: null,
+      last: null,
+      round: 1,
+      pile: null,
+      timer: 60
+    }));
+    return '';
+  }, game.id);
+  if (meta) fail(meta);
+  await page.goto(new URL('p/' + game.id, ROOT).href, { waitUntil: 'domcontentloaded' });
+  await page.locator('[data-screen="play"]').waitFor();
+  const round1 = (await page.locator('.wrap').innerText()).toLowerCase();
+  if (!round1.includes('раунд 1') || !round1.includes('словами')) fail('hat round 1 label');
+  await page.locator('[data-act="hat-time"][data-sec="45"]').click();
+  const pressed = await page.locator('[data-act="hat-time"][data-sec="45"]').getAttribute('aria-pressed');
+  if (pressed !== 'true') fail('hat timer chip');
+  await page.locator('[data-act="hat-next"]').click();
+  const moved = await page.evaluate((id) => {
+    const s = JSON.parse(localStorage.getItem('pc1_' + id));
+    return {
+      round: s.round,
+      pile: s.pile.length,
+      drawn: s.drawn.length,
+      timer: s.timer,
+      text: document.querySelector('.wrap').innerText
+    };
+  }, game.id);
+  if (moved.round !== 2 || moved.pile !== 3 || moved.drawn !== 0 || moved.timer !== 45) {
+    fail('hat next round ' + JSON.stringify(moved));
+  }
+  const movedText = moved.text.toLowerCase();
+  if (!movedText.includes('раунд 2') || !movedText.includes('из 3')) fail('hat round 2 screen');
+  await page.locator('[data-act="draw"]').click();
+  await page.locator('#sheet:not([hidden])').waitFor();
+  const clock = (await page.locator('#timerClock').innerText()).trim();
+  if (clock !== '0:45') fail('hat clock after 45s ' + clock);
+  const cardUrl = await page.locator('#qr').getAttribute('data-card-url');
+  if (!cardUrl || !cardUrl.includes('?r=2')) fail('hat round url ' + cardUrl);
+  await page.locator('#timerToggle').click();
+  if ((await page.locator('#timerToggle').innerText()).trim() !== 'Пауза') fail('hat did not start');
+  await page.waitForTimeout(1300);
+  const mid = (await page.locator('#timerClock').innerText()).trim();
+  if (mid !== '0:44' && mid !== '0:43') fail('hat tick ' + mid);
+  await page.locator('#closeSheet').click();
+  await page.locator('#sheet').waitFor({ state: 'hidden' });
+  if (await page.locator('#timerBox').isVisible()) fail('timer stayed visible');
+  await page.goto(cardUrl, { waitUntil: 'domcontentloaded' });
+  await page.locator('[data-screen="card"]').waitFor();
+  const tag = await page.locator('.roundtag').innerText();
+  if (!tag.includes('Раунд 2')) fail('hat card round ' + tag);
+  const wordOk = await page.evaluate(() => {
+    const id = decodeURIComponent(location.pathname.split('/c/')[1] || '');
+    return document.querySelector('.ctext')?.textContent === PARTY.cards[id]?.t;
+  });
+  if (!wordOk) fail('hat card text');
+  await page.goto(new URL('p/' + game.id, ROOT).href, { waitUntil: 'domcontentloaded' });
+  await page.locator('[data-act="hat-back"]').click();
+  const back = await page.evaluate((id) => JSON.parse(localStorage.getItem('pc1_' + id)).drawn.length, game.id);
+  if (back !== 0) fail('hat return left ' + back);
+  drain('hat');
 }
 
 async function assertBottleFinale() {
@@ -464,9 +543,12 @@ if (host !== 'localhost' && host !== '127.0.0.1') {
   drain('service worker');
 }
 const party = await page.evaluate(() => window.PARTY);
-if (!party || party.sections.length !== 4) fail('expected 4 categories');
+if (!party || party.sections.length !== 5) fail('expected 5 categories, got ' + (party && party.sections.length));
 const games = gameList(party);
-if (games.length !== 22) fail('expected 22 games, got ' + games.length);
+if (games.length !== 29) fail('expected 29 games, got ' + games.length);
+const cabin = games.filter((g) => g.sec === 'cabin');
+if (cabin.length !== 7) fail('expected 7 games in Вечер в горах, got ' + cabin.length);
+if (!games.some((g) => g.mode === 'hat')) fail('hat mode missing');
 const x18 = games.filter((g) => g.sec === 'x18');
 const extreme = games.filter((g) => g.sec === 'xx');
 const rest = games.filter((g) => g.sec !== 'x18' && g.sec !== 'xx');
@@ -490,6 +572,7 @@ if (await page.locator('[data-go="g/xx1"]').count()) fail('declining Extreme rev
 for (const game of extreme) await playGame(game);
 await assertBanditLinks(x18.find((g) => g.id === 'x185'));
 await assertBanditLinks(extreme.find((g) => g.mode === 'bandit'));
+await assertHat(games.find((g) => g.mode === 'hat'));
 
 drain('end');
 await browser.close();

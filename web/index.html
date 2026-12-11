@@ -25,6 +25,11 @@
     <h2 id="sheetTitle">Покажите код игроку</h2>
     <p class="sheet-lead">На этом экране текста карточки нет.</p>
     <div class="qrframe" id="qr"></div>
+    <div id="timerBox" class="timer-box" hidden>
+      <p class="timer-clock" id="timerClock">1:00</p>
+      <button type="button" class="btn ghost" id="timerToggle">Старт</button>
+      <p class="hint" id="timerHint">Старт — когда слово уже у объясняющего.</p>
+    </div>
     <p class="hint">Игрок наводит камеру своего телефона. Если код не читается — прибавьте яркость.</p>
     <p class="count" id="sheetCount"></p>
     <div class="sheet-actions">

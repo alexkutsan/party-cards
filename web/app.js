@@ -12,9 +12,16 @@
   const LVN = {
     deep: {'🟢': 'легко', '🟡': 'лично', '🔴': 'глубоко'},
     fun: {'🟢': 'для всех', '🟡': 'с перчинкой', '🔴': 'острее'},
+    cabin: {'🟢': 'легко', '🟡': 'ближе', '🔴': 'глубже'},
     x18: {'🟡': 'чувственно', '🔴': 'тело', '🔥': 'откровенно', '💞': 'групповое'},
     xx: {'🔴': 'голые', '🔥': 'секс и кинк', '💞': 'группа'}
   };
+  const HAT_ROUNDS = {
+    1: ['Словами', 'Объясняйте словами: можно много, нельзя однокоренные и перевод.'],
+    2: ['Одно слово', 'Ровно одно слово. Его не меняют и не заменяют жестом.'],
+    3: ['Покажи', 'Без звуков и без слов. Нельзя показывать на вещи вокруг.']
+  };
+  const HAT_TIMES = [45, 60, 90];
 
   const GAMES = {};
   DATA.sections.forEach((section) => {
@@ -147,6 +154,7 @@
 
   function defaultState(g) {
     if (g.mode === 'bandit') return {drawn: [], bandit: 'bandit', levels: null, players: 0, last: null};
+    if (g.mode === 'hat') return {drawn: [], decks: [0], levels: null, last: null, round: 1, pile: null, timer: g.timer || 60};
     return {drawn: [], decks: [0], levels: null, last: null};
   }
   function st(g) {
@@ -163,6 +171,12 @@
     }
     if (s.levels && !Array.isArray(s.levels)) s.levels = null;
     if (s.last && typeof s.last.url !== 'string') s.last = null;
+    if (g.mode === 'hat') {
+      s.round = s.round === 2 || s.round === 3 ? s.round : 1;
+      s.pile = Array.isArray(s.pile) ? s.pile.filter((id) => typeof id === 'string') : null;
+      if (s.pile && !s.pile.length) s.pile = null;
+      s.timer = HAT_TIMES.includes(s.timer) ? s.timer : (HAT_TIMES.includes(g.timer) ? g.timer : 60);
+    }
     return s;
   }
   function save(g, s) { LS.set(g.id, s); }
@@ -183,6 +197,12 @@
         : cardsBy(g, (d) => d.name.startsWith('Бандит — Что'));
     } else {
       cards = s.decks.flatMap((i) => (g.decks[i] ? g.decks[i].cards : [])).map((id) => DATA.cards[id]).filter(Boolean);
+    }
+    // Hat replays only the slips already drawn. The rest of the deck stays out
+    // until the host resets, which is how a hat moves the same words to round 2.
+    if (g.mode === 'hat' && Array.isArray(s.pile) && s.pile.length) {
+      const allow = new Set(s.pile);
+      cards = cards.filter((c) => allow.has(c.id));
     }
     const lv = levelsOf(cards);
     if (s.levels && lv.length > 1) cards = cards.filter((c) => !c.l || s.levels.includes(c.l));
@@ -307,10 +327,105 @@
 
   let sheetUrl = null;
   let wakeLock = null;
+  let timerHandle = null;
+  let timerLeft = 0;
+  let timerTotal = 0;
+  let timerEndsAt = 0;
+  let timerRunning = false;
+  let beepCtx = null;
+
+  function stopTimer() {
+    if (timerHandle) clearInterval(timerHandle);
+    timerHandle = null;
+    timerRunning = false;
+    timerEndsAt = 0;
+  }
+  function hideTimer() {
+    stopTimer();
+    const box = $('#timerBox');
+    if (box) box.hidden = true;
+  }
+  function renderClock() {
+    const clock = $('#timerClock');
+    const btn = $('#timerToggle');
+    if (!clock) return;
+    const m = Math.floor(timerLeft / 60);
+    const s = timerLeft % 60;
+    clock.textContent = m + ':' + String(s).padStart(2, '0');
+    clock.classList.toggle('done', timerLeft === 0 && timerTotal > 0);
+    if (btn) btn.textContent = timerLeft === 0 ? 'Ещё раз' : (timerRunning ? 'Пауза' : 'Старт');
+  }
+  function armTimer(seconds) {
+    stopTimer();
+    timerTotal = seconds;
+    timerLeft = seconds;
+    const box = $('#timerBox');
+    if (box) box.hidden = false;
+    renderClock();
+  }
+  function unlockAudio() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!beepCtx) beepCtx = new Ctx();
+    if (beepCtx.state === 'suspended') beepCtx.resume();
+  }
+  function chime() {
+    try { navigator.vibrate && navigator.vibrate([180, 70, 180]); } catch (e) {}
+    try {
+      if (!beepCtx) return;
+      const o = beepCtx.createOscillator();
+      const g = beepCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = 880;
+      const t = beepCtx.currentTime;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.15, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+      o.connect(g);
+      g.connect(beepCtx.destination);
+      o.start();
+      o.stop(t + 0.45);
+    } catch (e) {}
+  }
+  function startTimer() {
+    if (timerLeft <= 0) timerLeft = timerTotal;
+    timerEndsAt = Date.now() + timerLeft * 1000;
+    if (timerHandle) clearInterval(timerHandle);
+    timerRunning = true;
+    renderClock();
+    timerHandle = setInterval(() => {
+      const ms = timerEndsAt - Date.now();
+      if (ms <= 0) {
+        timerLeft = 0;
+        stopTimer();
+        renderClock();
+        chime();
+        return;
+      }
+      const next = Math.ceil(ms / 1000);
+      if (next !== timerLeft) {
+        timerLeft = next;
+        renderClock();
+      }
+    }, 200);
+  }
+  function toggleTimer() {
+    unlockAudio();
+    if (timerRunning) {
+      if (timerEndsAt) timerLeft = Math.max(0, Math.ceil((timerEndsAt - Date.now()) / 1000));
+      stopTimer();
+      renderClock();
+      return;
+    }
+    startTimer();
+  }
   function openSheet(url, meta) {
     sheetUrl = url;
     const sheet = $('#sheet');
     sheet.hidden = false;
+    sheet.classList.toggle('timed', !!meta.seconds);
+    if (meta.seconds) armTimer(meta.seconds);
+    else hideTimer();
     $('#sheetGame').textContent = meta.game || '';
     $('#sheetCount').textContent = `Осталось ${meta.left} из ${meta.total}`;
     const qr = $('#qr');
@@ -325,6 +440,8 @@
     sheetUrl = null;
     const sheet = $('#sheet');
     sheet.hidden = true;
+    sheet.classList.remove('timed');
+    hideTimer();
     $('#qr').innerHTML = '';
     $('#qr').dataset.cardUrl = '';
     $('#openTab').removeAttribute('href');
@@ -464,6 +581,7 @@
       h += `<p><button type="button" class="chip" data-act="go" data-go="s/${g.sec}">${label}</button></p>`;
     }
     if (g.mode === 'score') h += '<p class="muted">10 готовых наборов и пул для случайного. На телефоне игрока — счётчик, не текст ответов.</p>';
+    else if (g.mode === 'hat') h += `<p class="muted">Таймер и три раунда — на экране ведущего. В следующий раунд попадают только уже вынутые слова. В шляпе ${n} ${plural(n, 'слово', 'слова', 'слов')}.</p>`;
     else if (n) h += `<p class="muted">Колоды: ${g.decks.map((d) => esc(d.name) + ' (' + d.cards.length + ')').join(' · ')}</p>`;
     else h += '<p class="muted">В этой игре нет колоды — только правила.</p>';
     h += '</div>';
@@ -515,15 +633,39 @@
       });
       h += '</div>';
     }
+    if (g.mode === 'hat') {
+      const hr = HAT_ROUNDS[s.round] || HAT_ROUNDS[1];
+      h += `<div class="lbl">Раунд ${s.round} из 3 · ${hr[0]}</div><p class="help">${hr[1]}</p>`;
+      if (Array.isArray(s.pile) && s.pile.length) h += `<p class="help">В шляпе слова прошлого раунда: ${s.pile.length}.</p>`;
+      h += '<div class="lbl">Таймер на ход</div><div class="chips">';
+      HAT_TIMES.forEach((sec) => {
+        const on = s.timer === sec;
+        h += `<button type="button" class="chip ${on ? 'on' : ''}" data-act="hat-time" data-id="${g.id}" data-sec="${sec}" aria-pressed="${on}">${sec} с</button>`;
+      });
+      h += '</div><p class="help">«Старт» на экране с кодом — когда объясняющий уже видит слово.</p>';
+    }
     const finaleHeld = left.some(isBottleFinale) && left.some((c) => !isBottleFinale(c));
     h += `<div class="drawzone"><div class="deckpile" aria-hidden="true"><i></i><i></i><i>${g.icon || '🂠'}</i></div><div class="count">Осталось <b>${left.length}</b> из ${p.cards.length}</div><p class="help">Ведущий не видит текст — только код.</p>${finaleHeld ? '<p class="help">«Финальная» выпадает последней: по ней эта игра заканчивается.</p>' : ''}</div>`;
-    h += `<div class="row"><button type="button" class="btn sec2" data-act="reset" data-id="${g.id}">Сбросить колоду</button><button type="button" class="btn sec2" data-act="go" data-go="g/${g.id}">Правила</button></div></div>`;
+    if (g.mode === 'hat' && s.drawn.length) {
+      h += `<div class="row"><button type="button" class="btn sec2" data-act="hat-back" data-id="${g.id}">Не угадали — вернуть слово</button></div>`;
+      if (s.round < 3 && left.length) {
+        h += `<button type="button" class="btn sec2 hat-next" data-act="hat-next" data-id="${g.id}">Раунд ${s.round + 1}: эти слова (${s.drawn.length})</button>`;
+      }
+    }
+    const resetLabel = g.mode === 'hat' ? 'Сбросить шляпу' : 'Сбросить колоду';
+    h += `<div class="row"><button type="button" class="btn sec2" data-act="reset" data-id="${g.id}">${resetLabel}</button><button type="button" class="btn sec2" data-act="go" data-go="g/${g.id}">Правила</button></div></div>`;
     let cta = '';
     if (s.last && s.last.url) {
       cta += `<button type="button" class="btn big" data-act="reshow" data-id="${g.id}">Показать QR ещё раз</button>`;
     }
     if (!left.length && p.cards.length) {
-      cta += `<button type="button" class="btn big" data-act="draw" data-id="${g.id}">Перемешать и начать заново</button>`;
+      if (g.mode === 'hat' && s.round < 3 && s.drawn.length) {
+        cta += `<button type="button" class="btn big" data-act="hat-next" data-id="${g.id}">Дальше: раунд ${s.round + 1}</button>`;
+      } else if (g.mode === 'hat' && s.round >= 3) {
+        cta += `<button type="button" class="btn big" data-act="reset" data-id="${g.id}">Шляпа сыграна — сбросить</button>`;
+      } else {
+        cta += `<button type="button" class="btn big" data-act="draw" data-id="${g.id}">Перемешать и начать заново</button>`;
+      }
     } else {
       const label = s.last && s.last.url ? 'Взять следующую' : 'Взять карточку';
       const cls = s.last && s.last.url ? 'btn ghost big' : 'btn big';
@@ -534,6 +676,13 @@
     app.dataset.screen = 'play';
   }
 
+  function hatRoundLabel(g) {
+    if (!g || g.mode !== 'hat') return '';
+    const round = parseInt(new URLSearchParams(location.search).get('r') || '', 10);
+    const names = {1: 'Раунд 1 · объясните словами', 2: 'Раунд 2 · ровно одно слово', 3: 'Раунд 3 · покажите без слов'};
+    if (!names[round]) return '';
+    return `<div class="roundtag">${names[round]}</div>`;
+  }
   function safetyFoot(g) {
     if (!g) return '';
     if (g.sec === 'x18') return '<p class="foot">Можно сказать «нет». Стоп-слово — «Ананас».</p>';
@@ -547,7 +696,7 @@
     const g = GAMES[card.g];
     document.title = g ? g.short : 'Карточка';
     const meta = [card.d, card.n ? '№' + card.n : ''].filter(Boolean).join(' · ');
-    const body = `<div class="submeta">${esc(meta)}</div><div class="ctext ${card.t.length > 110 ? 'long' : ''}">${esc(card.t)}</div>`;
+    const body = `<div class="submeta">${esc(meta)}</div>${hatRoundLabel(g)}<div class="ctext ${card.t.length > 110 ? 'long' : ''}">${esc(card.t)}</div>`;
     const foot = safetyFoot(g);
     app.innerHTML = playerShell(g && g.short, body, foot);
     app.dataset.screen = 'card';
@@ -635,6 +784,15 @@
     save(g, s);
     renderPlay(g);
   }
+  function sheetMeta(g, s, left, total) {
+    const meta = {gameId: g.id, game: g.short, left, total};
+    if (g.mode === 'hat') {
+      meta.seconds = s.timer || g.timer || 60;
+      const names = {1: 'словами', 2: 'одно слово', 3: 'покажи'};
+      meta.game = g.short + ' · ' + (names[s.round] || 'словами');
+    }
+    return meta;
+  }
   async function draw(id) {
     if (busy || sheetUrl) return;
     const g = GAMES[id];
@@ -644,6 +802,10 @@
     if (!p.cards.length) { toast('Выберите колоду'); return; }
     let left = p.cards.filter((c) => !s.drawn.includes(c.id));
     if (!left.length) {
+      if (g.mode === 'hat') {
+        toast(s.round < 3 ? 'Этот раунд сыгран' : 'Шляпа сыграна');
+        return;
+      }
       busy = true;
       const yes = await ask('Колода закончилась', 'Перемешать и начать заново? Уже выпавшие карточки этой выборки вернутся.', 'Перемешать', 'Не сейчас');
       busy = false;
@@ -673,11 +835,13 @@
         who = `~${a}-${b}`;
       }
       route = `m/${card.id}~${where.id}~${how.id}${who}`;
+    } else if (g.mode === 'hat') {
+      route = `c/${card.id}?r=${s.round || 1}`;
     } else {
       route = `c/${card.id}`;
     }
     const url = publicUrl(route);
-    const meta = {gameId: g.id, game: g.short, left: left.length - 1, total: p.cards.length};
+    const meta = sheetMeta(g, s, left.length - 1, p.cards.length);
     s.last = {url};
     save(g, s);
     history.pushState({sheet: url, meta}, '');
@@ -691,18 +855,55 @@
     if (!s.last || !s.last.url) return;
     const p = pool(g, s);
     const left = p.cards.filter((c) => !s.drawn.includes(c.id)).length;
-    const meta = {gameId: g.id, game: g.short, left, total: p.cards.length};
+    const meta = sheetMeta(g, s, left, p.cards.length);
     history.pushState({sheet: s.last.url, meta}, '');
     openSheet(s.last.url, meta);
+  }
+  function hatBack(id) {
+    const g = GAMES[id];
+    if (!g) return;
+    const s = st(g);
+    if (!s.drawn.length) return;
+    s.drawn.pop();
+    s.last = null;
+    save(g, s);
+    renderPlay(g);
+    toast('Слово снова в шляпе');
+  }
+  function hatNext(id) {
+    const g = GAMES[id];
+    if (!g || g.mode !== 'hat') return;
+    const s = st(g);
+    if (!s.drawn.length || s.round >= 3) return;
+    s.pile = s.drawn.slice();
+    s.drawn = [];
+    s.last = null;
+    s.round += 1;
+    save(g, s);
+    renderPlay(g);
+    toast(s.round === 2 ? 'Раунд 2: одно слово' : 'Раунд 3: без слов');
   }
   async function resetG(id) {
     if (busy) return;
     busy = true;
-    const yes = await ask('Сбросить колоду?', 'Все карточки этой игры снова будут в колоде.', 'Сбросить', 'Отмена');
+    const hat = GAMES[id] && GAMES[id].mode === 'hat';
+    const yes = await ask(
+      hat ? 'Сбросить шляпу?' : 'Сбросить колоду?',
+      hat ? 'Слова вернутся, и снова начнётся первый раунд.' : 'Все карточки этой игры снова будут в колоде.',
+      'Сбросить',
+      'Отмена'
+    );
     busy = false;
     if (!yes) return;
-    upd(id, (s) => { s.drawn = []; s.last = null; });
-    toast('Колода снова полная');
+    upd(id, (s, g) => {
+      s.drawn = [];
+      s.last = null;
+      if (g.mode === 'hat') {
+        s.round = 1;
+        s.pile = null;
+      }
+    });
+    toast(hat ? 'Шляпа снова полная' : 'Колода снова полная');
   }
   function setPlayers(id, value) {
     upd(id, (s) => { s.players = Math.max(0, Math.min(40, parseInt(value, 10) || 0)); });
@@ -735,6 +936,13 @@
     if (act === 'draw') return draw(el.dataset.id);
     if (act === 'reshow') return reshow(el.dataset.id);
     if (act === 'reset') return resetG(el.dataset.id);
+    if (act === 'hat-back') return hatBack(el.dataset.id);
+    if (act === 'hat-next') return hatNext(el.dataset.id);
+    if (act === 'hat-time') {
+      const sec = parseInt(el.dataset.sec, 10);
+      if (!HAT_TIMES.includes(sec)) return;
+      return upd(el.dataset.id, (s) => { s.timer = sec; });
+    }
     if (act === 'mode') return upd(el.dataset.id, (s) => { s.bandit = el.dataset.mode === 'wheel' ? 'wheel' : 'bandit'; s.levels = null; });
     if (act === 'deck') {
       return upd(el.dataset.id, (s, g) => {
@@ -771,6 +979,7 @@
 
   $('#closeSheet').addEventListener('click', confirmCloseSheet);
   $('#copyLink').addEventListener('click', copyLink);
+  $('#timerToggle').addEventListener('click', toggleTimer);
 
   window.addEventListener('popstate', () => {
     closingSheet = false;
