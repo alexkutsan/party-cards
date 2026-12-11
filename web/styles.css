@@ -247,6 +247,7 @@ button {
 .count b { color: var(--tx); font-size: 22px; font-weight: 750; }
 .row { display: flex; gap: 10px; margin-top: 14px; }
 .row .btn { flex: 1; }
+.hat-next { margin-top: 10px; }
 
 .stepper { display: flex; align-items: center; gap: 8px; }
 .stepper .chip { width: 48px; padding: 0; display: grid; place-items: center; font-size: 22px; }
@@ -273,6 +274,7 @@ button {
 .player-top { flex: none; }
 .gname { color: var(--gold); font-weight: 750; font-size: 15px; letter-spacing: .04em; text-transform: uppercase; }
 .player .submeta { color: var(--mu); font-size: 14px; margin-top: 4px; text-align: center; }
+.roundtag { text-align: center; color: var(--gold); font-weight: 750; font-size: 16px; letter-spacing: .02em; }
 .player-body {
   flex: 1;
   display: flex;
@@ -363,6 +365,20 @@ button {
   box-shadow: var(--shadow);
 }
 .qrframe svg { width: 100%; height: auto; display: block; }
+#sheet.timed .qrframe { width: min(74vw, 400px, 42dvh); margin: 4px 0; }
+.timer-box { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.timer-box[hidden] { display: none !important; }
+.timer-clock {
+  margin: 0;
+  font-size: 48px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.03em;
+  color: var(--gold);
+  line-height: 1;
+}
+.timer-clock.done { color: var(--rose); }
+#timerToggle { width: auto; min-width: 148px; min-height: 48px; padding: 10px 22px; }
 .hint { color: var(--mu); font-size: 14px; max-width: 28rem; margin: 0; }
 .sheet-actions {
   display: flex;
