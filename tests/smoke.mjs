@@ -543,11 +543,13 @@ if (host !== 'localhost' && host !== '127.0.0.1') {
   drain('service worker');
 }
 const party = await page.evaluate(() => window.PARTY);
-if (!party || party.sections.length !== 5) fail('expected 5 categories, got ' + (party && party.sections.length));
+if (!party || party.sections.length !== 4) fail('expected 4 categories, got ' + (party && party.sections.length));
 const games = gameList(party);
-if (games.length !== 29) fail('expected 29 games, got ' + games.length);
-const cabin = games.filter((g) => g.sec === 'cabin');
-if (cabin.length !== 7) fail('expected 7 games in Вечер в горах, got ' + cabin.length);
+if (games.length !== 28) fail('expected 28 games, got ' + games.length);
+const deepN = games.filter((g) => g.sec === 'deep').length;
+const funN = games.filter((g) => g.sec === 'fun').length;
+if (deepN !== 9) fail('expected 9 games in Узнать глубже, got ' + deepN);
+if (funN !== 7) fail('expected 7 games in Посмеяться, got ' + funN);
 if (!games.some((g) => g.mode === 'hat')) fail('hat mode missing');
 const x18 = games.filter((g) => g.sec === 'x18');
 const extreme = games.filter((g) => g.sec === 'xx');
