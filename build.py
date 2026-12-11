@@ -21,7 +21,6 @@ LV = "🟢🟡🔴🔥💞"
 FILES = [
     ("1_uznat_glubzhe.md", "deep", "Узнать глубже", "💬"),
     ("2_posmeyatsya.md", "fun", "Посмеяться", "😂"),
-    ("6_vecher_v_gorah.md", "cabin", "Вечер в горах", "🌌"),
     ("3_final_18.md", "x18", "Финал 18+", "🔥"),
     ("5_extreme.md", "xx", "Extreme", "⛓️"),
 ]
